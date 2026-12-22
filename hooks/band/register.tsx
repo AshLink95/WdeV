@@ -140,7 +140,8 @@ export const register: Register = on => {
   // Both only observe, so their .catch hands back the tool's own result instead of refusing it.
   on('tool.call', { tool: 'TaskCreate' }, async ($, e, next) => {
     const ran = await next(e)
-    const id = ran.result?.task?.id
+    const { task } = (ran.result ?? {}) as { task?: { id: string } }
+    const id = task?.id
     if (id !== undefined && !ran.isError) {
       await updateTasks($, e.agentId, list => ({ ...list, [id]: { subject: e.subject, status: 'pending' } }))
     }
