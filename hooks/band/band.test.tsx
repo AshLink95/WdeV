@@ -162,6 +162,30 @@ test('spawned agents show with their completion, ended by their last turn', asyn
   }
 })
 
+test('a cleared conversation takes its tasks and agents with it', async ($, on) => {
+  mock.clock(on)
+  on('session.usage', () => ({ value: USAGE }))
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('agent.spawn', () => ({ model: 'opus', agentId: 'a1' }))
+  on('tool.call', () => ({ result: { task: { id: '1', subject: 'old' } } }))
+  await $.session.measure({ ...USAGE, changed: ['context'] })
+  await $.tool.call({ tool: 'TaskCreate', subject: 'old', description: '' })
+  await $.agent.spawn({
+    prompt: 'p', tool_use_id: 'u', provider: { plugin: 'engine', tier: 'builtin' }, parentModel: 'opus',
+    background: true, fork: false, description: 'old', subagentType: 'Explore',
+  })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'tasks' })
+  expect(await ui.find({ type: 'Text', text: /^#1/ })).toBeDefined()
+  await $.session.end({ reason: 'clear', sessionId: 's1', resume: { id: 's1' } } as never)
+  expect(await ui.find({ key: 'tasks' })).toBeUndefined()
+  expect(await ui.find({ key: 'agents' })).toBeUndefined()
+  expect(await ui.find({ key: 'details' })).toBeDefined()
+  await ui.unmount()
+})
+
 test('reported progress shows per task and per agent; an agent without reports goes by its own tasks', async ($, on) => {
   mock.clock(on)
   let task = 0

@@ -125,6 +125,17 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // /clear and /resume swap the conversation without a session.start; its tasks and agents go with it.
+  on('session.end', async ($, e, next) => {
+    if (e.reason === 'clear' || e.reason === 'resume') {
+      await update($, tasks, () => ({}))
+      await update($, agents, () => ({}))
+      await update($, view, () => 'none' as const)
+    }
+
+    return next(e)
+  })
+
   // A subagent's calls (agentId set) go to its own list, which makes its completion, not the main session's.
   // Both only observe, so their .catch hands back the tool's own result instead of refusing it.
   on('tool.call', { tool: 'TaskCreate' }, async ($, e, next) => {
