@@ -8,7 +8,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/wdev.js\" session; exit 0",
             "timeout": 5,
-            "statusMessage": "Loading wdev 0.7.1..."
+            "statusMessage": "Loading wdev 0.8.0..."
           }
         ]
       }
@@ -65,7 +65,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/wdev.js\" subagent; exit 0",
             "timeout": 5,
-            "statusMessage": "Loading wdev 0.7.1..."
+            "statusMessage": "Loading wdev 0.8.0..."
           }
         ]
       }

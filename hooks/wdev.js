@@ -67,7 +67,7 @@ function takeHandoff(cwd) {
  * @returns {string}
  */
 function buildContext(event, input) {
-  if (event === 'plan') return 'Plan approved. Before any other work: create the plan\'s task list with `TaskCreate`, or `mcp__wdev__tasks` in sessions without it (one item per reviewable commit) and show it. Then stop and wait for the user to say go.';
+  if (event === 'plan') return 'Plan approved. Before any other work: create the plan\'s task list with `TaskCreate`, or `mcp__wdev__tasks` in sessions without it (one item per reviewable commit) and show it. Then stop and wait for the user to say go. Exception: under `/wdev:optimal` the approval is the go, so start without stopping.';
   const rules = fs.readFileSync(RULES_PATH, 'utf8');
   if (event === 'subagent') return rules.replace(MAIN_ONLY, '');
 

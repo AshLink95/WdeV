@@ -15,7 +15,7 @@ Read the task list (`TaskList`, or the list you last set with `mcp__wdev__tasks`
 
 ## 2. Build segments
 
-Make one **par** segment per task: its subject and description, plus the arguments (if any) as extra instructions for every worker. Read `../delegate/SKILL.md` (relative to this skill's base directory) and follow it with these segments. Its disjoint-scope rule and overlap warning apply.
+Make one **par** segment per task: its id, subject and description, plus the arguments (if any) as extra instructions for every worker. Read `../delegate/SKILL.md` (relative to this skill's base directory) and follow it with these segments. Its disjoint-scope rule and overlap warning apply.
 
 ## 3. Run
 

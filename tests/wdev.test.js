@@ -74,4 +74,5 @@ test('plan approval asks for the task list, then a stop', () => {
   assert.match(ctx, /TaskCreate/);
   assert.match(ctx, /mcp__wdev__tasks/);
   assert.match(ctx, /stop/);
+  assert.match(ctx, /\/wdev:optimal[^.]*without stopping/);
 });

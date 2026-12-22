@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "wdev",
-      "description": "Expert-peer dev mode: rules, plan hook, git guard, usage bar, /wdev:handoff, /wdev:delegate, /wdev:review panel, judge and physicist agents.",
+      "description": "Expert-peer dev mode: rules, plan hook, git guard, usage bar, /wdev:handoff, /wdev:delegate, /wdev:swarm, /wdev:optimal, /wdev:review panel, judge and physicist agents.",
       "source": "./",
       "category": "productivity"
     }

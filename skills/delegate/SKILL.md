@@ -35,7 +35,8 @@ Each worker is a `general-purpose` subagent with a clean context. Its prompt:
 2. **Previous stage output**, if any.
 3. **Task**: the segment prompt, verbatim.
 4. **Scope**: for par workers, the files it may change. Keep par scopes disjoint. If the user forced par and scopes overlap, warn the user and assign each worker its own scope.
-5. **Return**: a short result report, including files changed.
+5. **Progress**, if the segment is a task on the task list: its `taskId`, and to count its units up front and report `mcp__wdev__progress` with `done`, `total` and that `taskId` after each one finished and checked.
+6. **Return**: a short result report, including files changed.
 
 ## 5. Report
 
