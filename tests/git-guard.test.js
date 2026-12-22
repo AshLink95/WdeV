@@ -29,6 +29,21 @@ test('commits, resets, adds, pushes, pulls, stashes and branch changes need appr
   ]) assert.ok(asks(command), command);
 });
 
+test('quoted option values, nested git and continued lines still need approval', () => {
+  for (const command of [
+    'git -C "/a b/c" commit -m x', 'git -c user.name="A B" commit -m x', "git -c user.name='A B' push",
+    'git --git-dir="/a b/.git" add .', 'git log $(git stash)', 'git log "$(git commit -m x)"', 'git \\\n commit',
+    'git branch foo 2>/dev/null', 'git branch 2>/dev/null foo',
+  ]) assert.ok(asks(command), command);
+});
+
+test('redirects and comments do not make a branch listing a write', () => {
+  for (const command of [
+    'git branch 2>/dev/null', 'git branch -a 2>&1', 'git branch --show-current 2>/dev/null', 'git branch > out.txt',
+    'git branch # list', 'git -C "/a b" log', 'git branch -a --format="%(refname)"',
+  ]) assert.ok(!asks(command), command);
+});
+
 test('non-git commands are untouched', () => {
   for (const command of ['cat .gitignore', 'ls .git/', 'npm run digit', 'npm i simple-git', 'cat ~/.config/git/config', 'cat git.txt']) {
     assert.ok(!asks(command), command);

@@ -25,11 +25,11 @@ const BRANCH_LIST = /\s(?:-[a-z]*l\b|--(?:list|contains|no-contains|merged|no-me
 
 /**
  * Each `git` command word (bare, quoted, next to a shell operator, or a path like `/usr/bin/git`),
- * skipping global options: group 2 is its subcommand. A `git-<sub>` binary
+ * skipping global options (values may be quoted): group 2 is its subcommand. A `git-<sub>` binary
  * (e.g. `/usr/lib/git-core/git-commit`) gives `<sub>` in group 3. Group 4 is the arguments, up to
- * the next shell operator.
+ * the next shell operator or parenthesis, so git nested in `$(...)` matches on its own.
  */
-const GIT = /(^|[^\w.-])git(?:(?:\.exe)?["']?(?![\w./-])(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace)\s+\S+|-{1,2}[\w-]+(?:=\S*)?))*(?:\s+([\w-]+))?|-([\w-]+)(?![\w./-]))([^;&|\n)`]*)/gm;
+const GIT = /(^|[^\w.-])git(?:(?:\.exe)?["']?(?![\w./-])(?:\s+(?:-[Cc]\s+(?:"[^"]*"|'[^']*'|[^\s"'])+|--(?:git-dir|work-tree|namespace)\s+(?:"[^"]*"|'[^']*'|[^\s"'])+|-{1,2}[\w-]+(?:=(?:"[^"]*"|'[^']*'|[^\s"'])+)?))*(?:\s+([\w-]+))?|-([\w-]+)(?![\w./-]))([^;&|\n()`]*)/gm;
 
 /** Where the last message's git subcommands are kept: one file, naming the session it belongs to. */
 const ASKED = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'wdev', 'git-asked.json');
@@ -41,12 +41,19 @@ const ASK = { hookSpecificOutput: {
   permissionDecisionReason: 'wdev: commits, resets, adds, pushes, pulls, stashes and branch changes need your approval unless your message spelled out the git command.',
 } };
 
+/** A backslash-newline, which the shell reads as a space between words. */
+const CONTINUATION = /\\\r?\n/g;
+
+/** Redirects and comments: shell syntax among the arguments, not arguments. */
+const NOT_ARGS = /\d*>{1,2}\s*\S*|\s#.*/g;
+
 /**
  * Each git invocation in a text: its subcommand and its arguments.
  * @param {string} text
  * @returns {{sub: string | undefined, args: string}[]}
  */
-const invocations = (text) => [...text.matchAll(GIT)].map((m) => ({ sub: m[2] || m[3], args: m[4] }));
+const invocations = (text) => [...text.replace(CONTINUATION, ' ').matchAll(GIT)]
+  .map((m) => ({ sub: m[2] || m[3], args: m[4].replace(NOT_ARGS, '') }));
 
 /**
  * Whether one git invocation changes state as the guard counts it.
