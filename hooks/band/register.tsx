@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionUsage } from 'claude-code'
 
 import type { Agent, Task, View } from '../../types'
+import { registerSwarm } from '../swarm/swarm'
 
 const usage = atom({ plugin: 'wdev', key: 'usage' } as const, null)
 const tasks = atom({ plugin: 'wdev', key: 'tasks' } as const, {})
@@ -128,7 +129,9 @@ const taskOwner = async ($: EngineInterface, agentId: string | undefined, taskId
   agentId !== undefined && (await read($, agents))[agentId]?.tasks[taskId] !== undefined ? agentId : undefined
 
 /** The band above the prompt: session usage, task and agent counters, and Review/Tasks/Agents/Details. */
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  registerSwarm(on, options)
+
   on('session.start', async ($, e, next) => {
     await readUsage($)
     const started = await next(e)

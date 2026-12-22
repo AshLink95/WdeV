@@ -26,6 +26,7 @@ Built for Claude Code. Other agents get the rules only (see [Other agents](#othe
 
   Consecutive par segments run together. A seq segment gets the previous group's output and passes its own to the next group. Plain `/wdev:delegate` lets the model choose per segment.
 - **`/wdev:delegate-par-tasks [instructions]`**: runs pending tasks with no unfinished blockers in parallel, one worker per task, and lists the rest as skipped. Workers don't commit; ask afterwards and each task gets its own commit with only its files.
+- **`/wdev:swarm <goal>`**: 3-5 workers share one pool of units and coordinate themselves, for goals whose parts affect each other or turn up along the way. Through a `swarm` tool they message each other (delivered with the reader's next tool call) and claim units and files, first claim wins. The main session settles conflicts and checks the outcome.
 - **`/wdev:review [target] [short]`**: full review panel. 2-3 clean-context reviewers, each with a different lens, then `judge` settles on one verdict. `short` shortens only the report. Asking for a review in plain words runs the panel; say brief or quick for an inline answer without one.
 - **`judge` agent**: settles between independent perspectives.
 - **`physicist` agent**: classical mechanics, E&M, thermo/stat mech, quantum up to quantum information. Derives from postulates; anything looked up gets cited. Looks things up only on arXiv, APS, SciPost, Quantum, IOP, DOAJ, INSPIRE and doi.org; a hook blocks every other domain.
@@ -66,7 +67,7 @@ node --test tests/
 claude plugin test .
 ```
 
-`node --test` covers the hooks. The bar's test (`hooks/band/band.test.tsx`) imports `claude-code/testing`, so only `claude plugin test` runs it.
+`node --test` covers the hooks. The bar's and swarm's tests (`hooks/band/`, `hooks/swarm/`) import `claude-code/testing`, so only `claude plugin test` runs them.
 
 Release: set the new version in `.claude-plugin/plugin.json` and in the loading lines of `hooks/hooks.json` (a test keeps them equal), then push. Installs update only when the version changes.
 
