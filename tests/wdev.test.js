@@ -72,5 +72,6 @@ test('subagent gets the rules without the main-session-only sections', () => {
 test('plan approval asks for the task list, then a stop', () => {
   const ctx = run('plan', {});
   assert.match(ctx, /TaskCreate/);
+  assert.match(ctx, /mcp__wdev__tasks/);
   assert.match(ctx, /stop/);
 });

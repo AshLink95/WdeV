@@ -1,4 +1,4 @@
-/** One task made with TaskCreate, as TaskUpdate last left it; `percent` as the model last reported it. */
+/** One task made with TaskCreate or the `tasks` tool, as last updated; `percent` as the model last reported it. */
 export type Task = { subject: string; status: string; percent?: number }
 
 /** One subagent spawned this session, as its last turn left it, with the tasks it made itself, the `percent` it last reported, and its tool calls since then. */

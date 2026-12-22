@@ -73,6 +73,19 @@ const reportError = (done: unknown, total: unknown) => {
 /** The tool the model reports progress through, as the model calls it. */
 const PROGRESS = 'mcp__wdev__progress'
 
+/** The tool the model sets the main task list through where TaskCreate is missing, as the model calls it. */
+const TASKS = 'mcp__wdev__tasks'
+
+const STATUSES = ['pending', 'in_progress', 'completed']
+
+type Item = { id: string; subject: string; status: string }
+
+/** Whether a value the model sent is a task list's item. */
+const isItem = (item: unknown): item is Item => {
+  const { id, subject, status } = (item ?? {}) as Partial<Item>
+  return typeof id === 'string' && typeof subject === 'string' && STATUSES.includes(status as string)
+}
+
 /** How many tool calls a subagent makes without a report before each reminder. */
 const NUDGE_EVERY = 8
 
@@ -146,6 +159,26 @@ export const register: Register = (on, options) => {
       },
       isDeferred: false,
     })
+    await $.tool.register({
+      name: 'tasks',
+      description:
+        'Sets the task list the wdev bar shows, for sessions without TaskCreate. Send every task each time: one left out is dropped. Progress reported on a task stays with its id, so give a new task a new id. Main session only.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          tasks: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { id: { type: 'string' }, subject: { type: 'string' }, status: { type: 'string', enum: STATUSES } },
+              required: ['id', 'subject', 'status'],
+            },
+          },
+        },
+        required: ['tasks'],
+      },
+      isDeferred: false,
+    })
     $.clock.every(TICK_MS, () => readUsage($))
 
     return started
@@ -206,6 +239,18 @@ export const register: Register = (on, options) => {
     if (e.agentId !== undefined) {
       await updateAgent($, e.agentId, agent => ({ ...agent, callsSinceReport: 0, ...(owner === undefined && { percent: reported }) }))
     }
+
+    return { result: 'ok' }
+  })
+
+  on('tool.call', { tool: TASKS }, async ($, e) => {
+    const { tasks: items } = e as unknown as { tasks: unknown }
+    if (e.agentId !== undefined) return { result: `only the main session sets the task list; report on a task with ${PROGRESS} and its taskId` }
+    if (!Array.isArray(items) || !items.every(isItem)) return { result: `tasks must be a list of { id, subject, status }, status one of ${STATUSES.join(', ')}` }
+    if (new Set(items.map(({ id }) => id)).size < items.length) return { result: 'each id must be unique' }
+    const isFirst = Object.keys(await read($, tasks)).length === 0
+    await update($, tasks, list => Object.fromEntries(items.map(({ id, subject, status }) => [id, { ...list[id], subject, status }])))
+    if (isFirst && items.length > 0) await update($, view, () => 'tasks' as const)
 
     return { result: 'ok' }
   })

@@ -336,3 +336,33 @@ test('every 8th call a subagent makes without a report asks for one', async ($, 
   expect(await nudged(9)).toEqual([])
   expect(await nudged(9, 'untracked')).toEqual([])
 })
+
+test('the tasks tool sets the list, keeps reported progress, and opens the view once', async ($, on) => {
+  const { call, report } = await engine($, on)
+  const set = (...tasks: [string, string, string][]) =>
+    call('mcp__wdev__tasks', { tasks: tasks.map(([id, subject, status]) => ({ id, subject, status })) })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const lines = async () => (await ui.findAll({ type: 'Text', text: /^#/ })).map(found => found.text)
+
+  await set(['1', 'a', 'in_progress'], ['2', 'b', 'pending'], ['3', 'c', 'pending'])
+  expect(await lines()).toEqual(['#1 in_progress a', '#2 0% pending b', '#3 0% pending c'])
+  await report(1, 4, undefined, '1')
+  await ui.press({ key: 'tasks' })
+  await set(['1', 'a2', 'in_progress'], ['2', 'b', 'completed'])
+  expect(await lines()).toEqual([])
+  expect(await shown($)).toEqual(['Tasks 1/2 63%', '#1 25% in_progress a2', '#2 100% completed b'])
+  await ui.unmount()
+})
+
+test('the tasks tool refuses a bad list and a subagent, changing nothing', async ($, on) => {
+  const { call, create } = await engine($, on)
+  await create('kept')
+  const good = { id: '2', subject: 'x', status: 'pending' }
+  for (const tasks of [undefined, [null], [{ ...good, id: 2 }], [{ ...good, subject: undefined }], [{ ...good, status: 'done' }]]) {
+    expect((await call('mcp__wdev__tasks', { tasks })).result).toMatch(/^tasks must be/)
+  }
+  expect((await call('mcp__wdev__tasks', { tasks: [good, good] })).result).toBe('each id must be unique')
+  expect((await call('mcp__wdev__tasks', { tasks: [good] }, 'a')).result).toMatch(/^only the main session/)
+
+  expect(await shown($)).toEqual(['Tasks 0/1 0%', '#1 0% pending kept'])
+})

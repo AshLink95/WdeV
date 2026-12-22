@@ -11,7 +11,7 @@ Invoking this is the go for every picked task: it overrides the stop after each 
 
 ## 1. Pick tasks
 
-Read the task list (`TaskList`). Take pending tasks with no unfinished blockers. Skip the rest, and name the skipped ones in the report.
+Read the task list (`TaskList`, or the list you last set with `mcp__wdev__tasks`). Take pending tasks with no unfinished blockers. Skip the rest, and name the skipped ones in the report.
 
 ## 2. Build segments
 
@@ -21,7 +21,7 @@ Make one **par** segment per task: its subject and description, plus the argumen
 
 Every worker brief also says: no git commands; report the files you changed.
 
-Mark each task `in_progress` (`TaskUpdate`) when its worker launches. Mark it `completed` when its worker reports success.
+Mark each task `in_progress` (`TaskUpdate`, or `mcp__wdev__tasks`) when its worker launches. Mark it `completed` when its worker reports success.
 
 ## 4. Report
 
