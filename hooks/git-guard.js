@@ -76,12 +76,28 @@ function decide(input, asked = []) {
   return invocations(command).some((git) => changesState(git) && !asked.includes(git.sub || '')) ? ASK : null;
 }
 
+/** A negated clause in a message, up to its punctuation: `don't git push`. */
+const NEGATED = /\b(?:do not|don['’]?t|never|not|without|avoid)\b(?:(?!\w\.\s)[^,;!?\n])*/gi;
+
 /**
- * Records the git subcommands a UserPromptSubmit payload's prompt spells out, replacing the last message's.
- * @param {{session_id?: string, prompt?: string}} input
+ * The git subcommands a message asks for by spelling them out; ones it rules out don't count.
+ * @param {string} prompt
+ * @returns {string[]}
+ */
+function spelledOut(prompt) {
+  // Prose has no shell operators between commands, so each `git` starts its own line.
+  const lines = prompt.replace(NEGATED, '').replace(/\s(?=git\b)/g, '\n');
+  return invocations(lines).flatMap((git) => git.sub || []);
+}
+
+/**
+ * Records the git subcommands the user's message spells out, replacing the last message's. Prompts
+ * the machine sends (task notifications, wakeups) are not the user's and leave the record alone.
+ * @param {{session_id?: string, prompt?: string, source?: string}} input
  */
 function record(input) {
-  const asked = invocations(String(input.prompt || '')).map((git) => git.sub).filter(Boolean);
+  if (input.source && input.source !== 'user' && input.source !== 'sdk') return;
+  const asked = spelledOut(String(input.prompt || ''));
   fs.mkdirSync(path.dirname(ASKED), { recursive: true });
   fs.writeFileSync(ASKED, JSON.stringify({ session: input.session_id, asked }));
 }
@@ -117,4 +133,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { decide };
+module.exports = { decide, spelledOut };

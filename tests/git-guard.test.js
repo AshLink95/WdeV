@@ -4,7 +4,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { decide } = require('../hooks/git-guard');
+const { decide, spelledOut } = require('../hooks/git-guard');
 
 const HOOK = path.join(__dirname, '../hooks/git-guard.js');
 const asks = (command, asked) => decide({ tool_name: 'Bash', tool_input: { command } }, asked)?.hookSpecificOutput.permissionDecision === 'ask';
@@ -66,6 +66,27 @@ test('a prompt naming git grants it to its own session until the next prompt', (
   assert.match(push('s2'), /"ask"/);
   run(['prompt'], { session_id: 's1', prompt: 'push it' });
   assert.match(push('s1'), /"ask"/);
+});
+
+test('a prompt grants each git it asks for, not what it rules out', () => {
+  for (const [prompt, asked] of [
+    ['git commit and git push', ['commit', 'push']],
+    ["don't git push", []],
+    ["don't git add . or git push", []],
+    ['git commit but do not git push', ['commit']],
+    ['never git push, git commit instead', ['commit']],
+    ["don't git add a.txt. Then git push", ['push']],
+  ]) assert.deepStrictEqual(spelledOut(prompt), asked, prompt);
+});
+
+test('a machine-sent prompt neither grants git nor clears the grant', () => {
+  const env = { ...process.env, XDG_STATE_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'wdev-')) };
+  const run = (args, input) => spawnSync(process.execPath, [HOOK, ...args], { input: JSON.stringify({ session_id: 's1', ...input }), env }).stdout.toString();
+
+  run(['prompt'], { source: 'user', prompt: 'git push' });
+  run(['prompt'], { source: 'system', prompt: 'task done: git reset' });
+  assert.strictEqual(run([], { tool_input: { command: 'git push' } }), '');
+  assert.match(run([], { tool_input: { command: 'git reset' } }), /"ask"/);
 });
 
 test('malformed hook input fails closed', () => {
