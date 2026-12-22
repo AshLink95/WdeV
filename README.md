@@ -68,6 +68,8 @@ claude plugin test .
 
 `node --test` covers the hooks. The bar's test (`hooks/band/band.test.tsx`) imports `claude-code/testing`, so only `claude plugin test` runs it.
 
+Release: set the new version in `.claude-plugin/plugin.json` and in the loading lines of `hooks/hooks.json` (a test keeps them equal), then push. Installs update only when the version changes.
+
 Benchmark (with vs without the plugin; costs API usage, 5 cases × 2 arms):
 
 ```
