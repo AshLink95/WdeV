@@ -32,25 +32,50 @@ const ENDED: Record<string, string> = { answer: 'completed', aborted: 'killed' }
 /** `done` of `total` as a whole percentage. */
 const percent = (done: number, total: number) => Math.round((done / total) * 100)
 
-/** A button's label with its completion: `Tasks 1/2 50%`. */
-const progress = (name: string, done: number, total: number) => `${name} ${done}/${total} ${percent(done, total)}%`
+/** The rounded average of items' percents, an unreported one counting 0. */
+const average = (percents: (number | undefined)[]) => Math.round(percents.reduce<number>((sum, each) => sum + (each ?? 0), 0) / percents.length)
 
-/** A task's completion by its status, when the model reported none. */
-const TASK_PERCENT: Record<string, number> = { pending: 0, in_progress: 50 }
+/** The most anything unfinished shows. */
+const UNFINISHED_MAX = 99
 
-/** A task's completion: 100% once completed, else what the model reported, else by its status. */
-const taskPercent = (task: Task) => (task.status === 'completed' ? 100 : (task.percent ?? TASK_PERCENT[task.status] ?? 0))
+/** A button's label with how many finished and the average completion: `Tasks 1/2 75%`. */
+const progress = (name: string, done: number, percents: (number | undefined)[]) =>
+  `${name} ${done}/${percents.length} ${Math.min(average(percents), done < percents.length ? UNFINISHED_MAX : 100)}%`
 
-/** An agent's completion: 100% once completed, else what it reported, else its own tasks done. */
+/** A task's completion: 100% once completed, else what the model reported; undefined when in progress without a report. */
+const taskPercent = ({ status, percent: reported }: Task) => {
+  if (status === 'completed') return 100
+  if (reported !== undefined) return Math.min(reported, UNFINISHED_MAX)
+  return status === 'pending' ? 0 : undefined
+}
+
+/** An agent's completion: 100% once completed, else what it reported, else its own tasks' average; undefined when running without either. */
 const agentPercent = ({ status, tasks, percent: reported }: Agent) => {
   const own = Object.values(tasks)
   if (status === 'completed') return 100
-  if (reported !== undefined) return reported
-  return own.length === 0 ? 0 : percent(own.filter(task => task.status === 'completed').length, own.length)
+  if (reported !== undefined) return Math.min(reported, UNFINISHED_MAX)
+  if (own.length > 0) return Math.min(average(own.map(taskPercent)), UNFINISHED_MAX)
+  return status === 'running' ? undefined : 0
+}
+
+/** An item's line, without a figure when its percent is undefined: `#1 40% in_progress write tests`. */
+const itemLine = (name: string, percent: number | undefined, status: string, title: string) =>
+  `${name}${percent === undefined ? '' : ` ${percent}%`} ${status} ${title}`
+
+/** What is wrong with a progress report's figures, if anything. */
+const reportError = (done: unknown, total: unknown) => {
+  if (!Number.isInteger(done) || Number(done) < 0) return 'done must be an integer of 0 or more'
+  if (!Number.isInteger(total) || Number(total) < 1) return 'total must be an integer of 1 or more'
+  return Number(done) > Number(total) ? 'done must not exceed total' : undefined
 }
 
 /** The tool the model reports progress through, as the model calls it. */
 const PROGRESS = 'mcp__wdev__progress'
+
+/** How many tool calls a subagent makes without a report before each reminder. */
+const NUDGE_EVERY = 8
+
+const NUDGE = `No progress reported in a while: call ${PROGRESS} with done and total, counting only units finished and checked.`
 
 type TaskList = Record<string, Task>
 
@@ -98,6 +123,10 @@ const updateAgent = ($: EngineInterface, id: string, change: (agent: Agent) => A
 const updateTasks = ($: EngineInterface, agentId: string | undefined, change: (list: TaskList) => TaskList) =>
   agentId === undefined ? update($, tasks, change) : updateAgent($, agentId, agent => ({ ...agent, tasks: change(agent.tasks) }))
 
+/** The agent whose own list holds the task, else undefined for the main session's. */
+const taskOwner = async ($: EngineInterface, agentId: string | undefined, taskId: string) =>
+  agentId !== undefined && (await read($, agents))[agentId]?.tasks[taskId] !== undefined ? agentId : undefined
+
 /** The band above the prompt: session usage, task and agent counters, and Review/Tasks/Agents/Details. */
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -106,11 +135,11 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'progress',
       description:
-        'Reports how far along work is, as a whole percent, for the wdev bar. With taskId: that task of your task list. Without: your own progress, when you are a subagent.',
+        'Reports measured progress for the wdev bar: `done` units finished and checked, out of `total` units counted before starting (files, tests, steps). Recount `total` if the scope changes. With taskId: that task. Without: your own progress, when you are a subagent.',
       inputSchema: {
         type: 'object',
-        properties: { percent: { type: 'integer', minimum: 0, maximum: 100 }, taskId: { type: 'string' } },
-        required: ['percent'],
+        properties: { done: { type: 'integer', minimum: 0 }, total: { type: 'integer', minimum: 1 }, taskId: { type: 'string' } },
+        required: ['done', 'total'],
       },
       isDeferred: false,
     })
@@ -136,7 +165,7 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // A subagent's calls (agentId set) go to its own list, which makes its completion, not the main session's.
+  // A subagent's TaskCreate (agentId set) goes to its own list; a TaskUpdate goes to whichever list holds the task.
   // Both only observe, so their .catch hands back the tool's own result instead of refusing it.
   on('tool.call', { tool: 'TaskCreate' }, async ($, e, next) => {
     const ran = await next(e)
@@ -151,26 +180,42 @@ export const register: Register = on => {
 
   on('tool.call', { tool: 'TaskUpdate' }, async ($, e, next) => {
     const ran = await next(e)
-    if (ran.result !== undefined && !ran.isError) await updateTasks($, e.agentId, list => updated(list, e.taskId, e))
+    if (ran.result !== undefined && !ran.isError) {
+      await updateTasks($, await taskOwner($, e.agentId, e.taskId), list => updated(list, e.taskId, e))
+    }
 
     return ran
   }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: PROGRESS }, async ($, e) => {
-    const { percent: reported, taskId } = e as unknown as { percent: unknown; taskId?: string }
-    if (typeof reported !== 'number' || !(reported >= 0 && reported <= 100)) return { result: 'percent must be a number from 0 to 100' }
-    const percent = Math.round(reported)
+    const { done, total, taskId } = e as unknown as { done: number; total: number; taskId?: string }
+    const error = reportError(done, total)
+    if (error !== undefined) return { result: error }
+    const reported = percent(done, total)
+    const owner = taskId === undefined ? undefined : await taskOwner($, e.agentId, taskId)
     if (taskId !== undefined) {
-      await updateTasks($, e.agentId, list => {
+      await updateTasks($, owner, list => {
         const task = list[taskId]
-        return task === undefined ? list : { ...list, [taskId]: { ...task, percent } }
+        return task === undefined ? list : { ...list, [taskId]: { ...task, percent: reported } }
       })
-    } else if (e.agentId !== undefined) {
-      await updateAgent($, e.agentId, agent => ({ ...agent, percent }))
+    }
+    // A report on one of the agent's own tasks measures that task, not the agent.
+    if (e.agentId !== undefined) {
+      await updateAgent($, e.agentId, agent => ({ ...agent, callsSinceReport: 0, ...(owner === undefined && { percent: reported }) }))
     }
 
     return { result: 'ok' }
   })
+
+  // Reminds a subagent that works on without reporting; a refused call has no result to carry the reminder, so it is not counted.
+  on('tool.call', async ($, e, next) => {
+    const ran = await next(e)
+    if (e.agentId === undefined || e.tool === PROGRESS || ran.deny !== undefined) return ran
+    const list = await updateAgent($, e.agentId, agent => ({ ...agent, callsSinceReport: (agent.callsSinceReport ?? 0) + 1 }))
+    const calls = list[e.agentId]?.callsSinceReport
+
+    return calls !== undefined && calls % NUDGE_EVERY === 0 ? { ...ran, context: [...(ran.context ?? []), NUDGE] } : ran
+  }).catch(($, e, next) => next(e))
 
   on('agent.spawn', async ($, e, next) => {
     const ran = await next(e)
@@ -211,9 +256,9 @@ export const register: Register = on => {
       open === 'details'
         ? details(now).map(line => [line, line])
         : open === 'tasks'
-          ? list.map(([id, task]) => [id, `#${id} ${taskPercent(task)}% ${task.status} ${task.subject}`])
+          ? list.map(([id, task]) => [id, itemLine(`#${id}`, taskPercent(task), task.status, task.subject)])
           : open === 'agents'
-            ? spawned.map(([id, agent]) => [id, `${agent.type} ${agentPercent(agent)}% ${agent.status} ${agent.description}`])
+            ? spawned.map(([id, agent]) => [id, itemLine(agent.type, agentPercent(agent), agent.status, agent.description)])
             : []
 
     const { Box, Button, Text } = $.ui.resolve(e)
@@ -229,8 +274,8 @@ export const register: Register = on => {
           <Text dimColor>{summary(now, time)}</Text>
           <Box flexGrow={1} />
           <Button key="review" plain label="Review" onPress={() => $.command.run({ command: 'wdev:review', args: '' })} />
-          {list.length > 0 && <Button key="tasks" plain label={progress('Tasks', done, list.length)} onPress={toggle('tasks')} />}
-          {spawned.length > 0 && <Button key="agents" plain label={progress('Agents', ended, spawned.length)} onPress={toggle('agents')} />}
+          {list.length > 0 && <Button key="tasks" plain label={progress('Tasks', done, list.map(([, task]) => taskPercent(task)))} onPress={toggle('tasks')} />}
+          {spawned.length > 0 && <Button key="agents" plain label={progress('Agents', ended, spawned.map(([, agent]) => agentPercent(agent)))} onPress={toggle('agents')} />}
           <Button key="details" plain label="Details" onPress={toggle('details')} />
         </Box>
         {lines.map(([key, line]) => (

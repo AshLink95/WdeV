@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { SessionUsage } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
+import type { On, SessionUsage } from 'claude-code'
 
 const BAND = {
   plugin: 'wdev',
@@ -110,7 +111,7 @@ test('TaskCreate and TaskUpdate move the counter', async ($, on) => {
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect((await ui.find({ key: 'tasks' }))?.text).toBe('Tasks 1/2 50%')
   await ui.press({ key: 'tasks' })
-  expect((await ui.find({ type: 'Text', text: /^#2/ }))?.text).toBe('#2 50% in_progress b2')
+  expect((await ui.find({ type: 'Text', text: /^#2/ }))?.text).toBe('#2 in_progress b2')
   expect(await ui.find({ type: 'Text', text: /^#3/ })).toBeUndefined()
   await ui.unmount()
 })
@@ -152,11 +153,11 @@ test('spawned agents show with their completion, ended by their last turn', asyn
 
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect((await ui.find({ key: 'agents' }))?.text).toBe('Agents 2/3 67%')
+    expect((await ui.find({ key: 'agents' }))?.text).toBe('Agents 2/3 33%')
     await ui.press({ key: 'agents' })
     expect((await ui.find({ type: 'Text', text: /hooks$/ }))?.text).toBe('Explore 100% completed audit hooks')
     expect((await ui.find({ type: 'Text', text: /skills$/ }))?.text).toBe('general-purpose 0% killed audit skills')
-    expect((await ui.find({ type: 'Text', text: /evals$/ }))?.text).toBe('general-purpose 0% running audit evals')
+    expect((await ui.find({ type: 'Text', text: /evals$/ }))?.text).toBe('general-purpose running audit evals')
     await ui.press({ key: 'agents' })
     await ui.unmount()
   }
@@ -186,42 +187,152 @@ test('a cleared conversation takes its tasks and agents with it', async ($, on) 
   await ui.unmount()
 })
 
-test('reported progress shows per task and per agent; an agent without reports goes by its own tasks', async ($, on) => {
+const SPAWN = { prompt: 'p', tool_use_id: 'u', provider: { plugin: 'engine', tier: 'builtin' }, parentModel: 'opus', background: true, fork: false } as const
+
+/** An engine that numbers each list's tasks from 1, names an agent by its description, and answers any other tool with context of its own. */
+const engine = async ($: Engine, on: On) => {
   mock.clock(on)
-  let task = 0
+  const made: Record<string, number> = {}
   on('session.usage', () => ({ value: USAGE }))
   on('session.measure', (_, e) => ({ changed: e.changed }))
   on('agent.spawn', (_, e) => ({ model: 'opus', agentId: e.description }))
-  on('tool.call', ($, e) =>
-    e.tool === 'TaskCreate'
-      ? { result: { task: { id: String(++task), subject: e.subject } } }
-      : { result: { success: true, taskId: '', updatedFields: [] } },
-  )
+  on('tool.call', (_, e) => {
+    if (e.tool !== 'TaskCreate') return { result: { success: true, taskId: '', updatedFields: [] }, context: ['engine'] }
+    const list = e.agentId ?? 'main'
+    made[list] = (made[list] ?? 0) + 1
+    return { result: { task: { id: String(made[list]), subject: e.subject } } }
+  })
   await $.session.measure({ ...USAGE, changed: ['context'] })
-  const spawn = { prompt: 'p', tool_use_id: 'u', provider: { plugin: 'engine', tier: 'builtin' }, parentModel: 'opus', background: true, fork: false } as const
-  const progress = (input: { percent: number; taskId?: string; agentId?: string }) =>
-    $.tool.call({ tool: 'mcp__wdev__progress', ...input } as never)
+  const call = (tool: string, input: object, agentId?: string) => $.tool.call({ tool, ...input, ...(agentId && { agentId }) } as never)
 
-  await $.tool.call({ tool: 'TaskCreate', subject: 'main task', description: '' })
-  await progress({ percent: 80, taskId: '1' })
-  await $.agent.spawn({ ...spawn, description: 'reporter', subagentType: 'Explore' })
-  await progress({ percent: 10, agentId: 'reporter' })
-  await $.agent.spawn({ ...spawn, description: 'lister', subagentType: 'Explore' })
-  await $.tool.call({ tool: 'TaskCreate', subject: 'x', description: '', agentId: 'lister' } as never)
-  await $.tool.call({ tool: 'TaskCreate', subject: 'y', description: '', agentId: 'lister' } as never)
-  await $.tool.call({ tool: 'TaskUpdate', taskId: '2', status: 'completed', agentId: 'lister' } as never)
-  const bad = await progress({ percent: 150, agentId: 'reporter' })
-  expect(bad.result).toBe('percent must be a number from 0 to 100')
+  return {
+    call,
+    spawn: (name: string) => $.agent.spawn({ ...SPAWN, description: name, subagentType: 'Explore' }),
+    create: (subject: string, agentId?: string) => call('TaskCreate', { subject, description: '' }, agentId),
+    setStatus: (taskId: string, status: string, agentId?: string) => call('TaskUpdate', { taskId, status }, agentId),
+    report: (done: unknown, total: unknown, agentId?: string, taskId?: string) =>
+      call('mcp__wdev__progress', { done, total, ...(taskId && { taskId }) }, agentId),
+  }
+}
+
+/** What the band shows: both buttons' labels, each followed by its lines. */
+const shown = async ($: Engine, surface: (typeof SURFACES)[number] = 'terminal') => {
+  const ui = await $.ui.mount({ ...BAND, surface })
+  const texts: (string | undefined)[] = []
+  for (const [key, line] of [['tasks', /^#/], ['agents', /^Explore/]] as const) {
+    const button = await ui.find({ key })
+    if (button === undefined) continue
+    texts.push(button.text)
+    await ui.press({ key })
+    texts.push(...(await ui.findAll({ type: 'Text', text: line })).map(found => found.text))
+    await ui.press({ key })
+  }
+  await ui.unmount()
+
+  return texts
+}
+
+test('reported units show as a percent per task and per agent, and the buttons average them', async ($, on) => {
+  const { spawn, create, setStatus, report } = await engine($, on)
+  await create('counted')
+  await create('done')
+  await create('silent')
+  await report(2, 3, undefined, '1')
+  await setStatus('1', 'in_progress')
+  await setStatus('2', 'completed')
+  await setStatus('3', 'in_progress')
+  await spawn('reporter')
+  await report(1, 10, 'reporter')
+  await spawn('silent')
 
   for (const surface of SURFACES) {
-    const ui = await $.ui.mount({ ...BAND, surface })
-    expect((await ui.find({ key: 'tasks' }))?.text).toBe('Tasks 0/1 0%')
-    await ui.press({ key: 'tasks' })
-    expect((await ui.find({ type: 'Text', text: /^#1/ }))?.text).toBe('#1 80% pending main task')
-    await ui.press({ key: 'agents' })
-    expect((await ui.find({ type: 'Text', text: /reporter$/ }))?.text).toBe('Explore 10% running reporter')
-    expect((await ui.find({ type: 'Text', text: /lister$/ }))?.text).toBe('Explore 50% running lister')
-    await ui.press({ key: 'agents' })
-    await ui.unmount()
+    expect(await shown($, surface)).toEqual([
+      'Tasks 1/3 56%', '#1 67% in_progress counted', '#2 100% completed done', '#3 in_progress silent',
+      'Agents 0/2 5%', 'Explore 10% running reporter', 'Explore running silent',
+    ])
   }
+})
+
+test('a bad report says what is wrong and changes nothing', async ($, on) => {
+  const { spawn, report } = await engine($, on)
+  await spawn('a')
+  await report(1, 2, 'a')
+  for (const done of [undefined, -1, 1.5, '1']) expect((await report(done, 4, 'a')).result).toBe('done must be an integer of 0 or more')
+  for (const total of [undefined, 0, 2.5]) expect((await report(0, total, 'a')).result).toBe('total must be an integer of 1 or more')
+  expect((await report(5, 4, 'a')).result).toBe('done must not exceed total')
+
+  expect(await shown($)).toEqual(['Agents 0/1 50%', 'Explore 50% running a'])
+})
+
+test("a subagent's report and TaskUpdate reach a main task, unless the id is in its own list", async ($, on) => {
+  const { spawn, create, setStatus, report } = await engine($, on)
+  await create('main')
+  await create('main too')
+  await spawn('worker')
+  await spawn('lister')
+  await create('own', 'lister')
+  await setStatus('1', 'in_progress', 'worker')
+  await report(1, 4, 'worker', '1')
+  await report(1, 2, 'lister', '1')
+  await setStatus('2', 'completed', 'lister')
+
+  expect(await shown($)).toEqual([
+    'Tasks 1/2 63%', '#1 25% in_progress main', '#2 100% completed main too',
+    'Agents 0/2 38%', 'Explore 25% running worker', 'Explore 50% running lister',
+  ])
+  await report(1, 5, 'lister')
+  expect((await shown($)).at(-1)).toBe('Explore 20% running lister')
+})
+
+test('an agent without reports averages its own tasks', async ($, on) => {
+  const { spawn, create, setStatus, report } = await engine($, on)
+  await spawn('a')
+  await create('x', 'a')
+  await create('y', 'a')
+  await create('z', 'a')
+  await setStatus('1', 'completed', 'a')
+  await report(1, 2, 'a', '2')
+
+  expect(await shown($)).toEqual(['Agents 0/1 50%', 'Explore 50% running a'])
+})
+
+test('nothing unfinished shows 100%', async ($, on) => {
+  const { spawn, create, setStatus, report } = await engine($, on)
+  await create('open')
+  await report(3, 3, undefined, '1')
+  await setStatus('1', 'in_progress')
+  await create('done')
+  await setStatus('2', 'completed')
+  await spawn('a')
+  await report(3, 3, 'a')
+
+  expect(await shown($)).toEqual([
+    'Tasks 1/2 99%', '#1 99% in_progress open', '#2 100% completed done',
+    'Agents 0/1 99%', 'Explore 99% running a',
+  ])
+  await setStatus('1', 'completed')
+  expect((await shown($))[0]).toBe('Tasks 2/2 100%')
+})
+
+test('every 8th call a subagent makes without a report asks for one', async ($, on) => {
+  const { call, spawn, report } = await engine($, on)
+  /** Which of `count` calls came back with the reminder, after the engine's own context. */
+  const nudged = async (count: number, agentId?: string) => {
+    const at: number[] = []
+    for (let i = 1; i <= count; i++) {
+      const { context } = await call('Read', { file_path: '/a' }, agentId)
+      expect(context?.[0]).toBe('engine')
+      if (context?.[1]?.includes('mcp__wdev__progress')) at.push(i)
+    }
+    return at
+  }
+  await spawn('a')
+
+  expect(await nudged(17, 'a')).toEqual([8, 16])
+  await report(1, 2, 'a')
+  expect(await nudged(7, 'a')).toEqual([])
+  await report(3, 2, 'a')
+  expect(await nudged(1, 'a')).toEqual([1])
+  expect(await nudged(9)).toEqual([])
+  expect(await nudged(9, 'untracked')).toEqual([])
 })

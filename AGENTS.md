@@ -39,7 +39,7 @@ The user is an expert engineer working alongside you. You write most of the code
 
 ## Progress
 
-- Claude Code: report progress as a whole percent with the `mcp__wdev__progress` tool whenever it moves noticeably: with `taskId` for a task on your task list; without it, your own progress when you are a subagent. Send it alongside another tool call, not alone.
+- Claude Code: count the units (files, tests, steps) before starting. Each time one is finished and checked, report `done` and `total` with the `mcp__wdev__progress` tool; never estimate. Pass `taskId` for a task you were given or created. Send it alongside another tool call, not alone.
 
 ## Subagents
 
