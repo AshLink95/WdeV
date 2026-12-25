@@ -30,6 +30,9 @@ const problem = (input: Record<string, unknown>) => {
   return bad && `${bad} must be a string`
 }
 
+/** The input with its names trimmed, so `"x "` is `"x"` to everyone. */
+const trimmed = ({ swarm, text, claim, release }: Input): Input => ({ swarm: swarm.trim(), text, claim: claim?.trim(), release: release?.trim() })
+
 /** Adds the caller as a member that has read nothing; the main session and a member change nothing. */
 const joined = (swarm: Swarm, { id, name }: Caller): Swarm =>
   id === MAIN || own(swarm.members, id) ? swarm : { ...swarm, members: { ...swarm.members, [id]: { name, read: 0 } } }
@@ -148,9 +151,9 @@ export const registerSwarm: Register = on => {
   })
 
   on('tool.call', { tool: SWARM }, async ($, e) => {
-    const input = e as unknown as Input
-    const wrong = problem(input)
+    const wrong = problem(e as unknown as Record<string, unknown>)
     if (wrong) return { result: wrong }
+    const input = trimmed(e as unknown as Input)
     const id = e.agentId ?? MAIN
     const caller = { id, name: own(await read($, agents), id)?.description ?? id }
     let result = ''

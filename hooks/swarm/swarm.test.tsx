@@ -75,6 +75,13 @@ test('the first claim wins, also between concurrent ones', async ($, on) => {
   expect(raced.filter(result => result.includes('Not claimed')).length).toBe(2)
 })
 
+test('names match whatever space surrounds them', async ($, on) => {
+  stub(on)
+  await swarm($, 'a', { claim: 'x.ts' })
+  expect(await swarm($, 'b', { swarm: 's ', claim: ' x.ts' })).toContain('Not claimed: "x.ts" is held by a.')
+  expect(await swarm($, 'a', { release: 'x.ts\n' })).toContain('Released "x.ts".')
+})
+
 test('a released claim is free for another member; only its holder or main releases it', async ($, on) => {
   stub(on)
   await swarm($, 'a', { claim: 'x.ts' })
