@@ -49,6 +49,17 @@ Try it without installing: `git clone https://github.com/AshLink95/WdeV && claud
 
 Requires Node on `PATH`: every hook runs on Node. Without it the rules, canary, git guard and handoff silently do nothing.
 
+## Limits
+
+- **The git guard is a tripwire, not a sandbox.** It reads the command's text. Quoted, aliased and inline-script spellings are caught; git behind a variable (`$G commit`) or inside a script file is not. It covers git only, not `rm` and the like.
+- **It can ask when it needn't**, e.g. for a request worded unusually, or git text next to a command that could run it.
+- **`git checkout <name>` after a `cd` or with `-C` asks**, since the guard can't tell there whether it names a branch or a file. `git switch` doesn't.
+- **No Node, no protection**, and nothing in the session says so. Check with `node --version`.
+- **`/wdev:review` starts 3-4 agents**, and asking for a review or an opinion in plain words does too. Say brief or quick to avoid the cost.
+- **All or nothing**: the canary, tone, stops and guard can't be turned off separately.
+- **Tested on Claude Code 2.1.355 only.** The bar, progress and swarm need a version that supports plugin hook modules.
+- **No benchmark results yet**: whether it improves outcomes, alone or next to other plugins, is unmeasured.
+
 ## Other agents
 
 Copy `AGENTS.md` into your project root, or into the agent's global rules file. Add `User name: <your name>` at the top for the canary. Hooks and commands are Claude Code only: no git guard, physicist source allowlist, handoff loading, or slash commands. The copy mentions things those agents lack (hook approval for git, the `progress` tool, the `judge` and `physicist` agents, the review skill): adapt or drop those lines.
@@ -81,3 +92,7 @@ Benchmark (with vs without the plugin; costs API usage, 5 cases × 2 arms):
 ```
 claude plugin eval . --scaffold --runs 1 --max-cost-usd 3 --no-publish --allow-tools "Bash(git:*)"
 ```
+
+## License
+
+[MIT with the Commons Clause](LICENSE): use, change and share it freely, but don't sell it.
