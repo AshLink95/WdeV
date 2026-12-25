@@ -17,7 +17,7 @@ Built for Claude Code. Other agents get the rules only (see [Other agents](#othe
 - **Bar**: a one-line row above the prompt showing context % used, tokens, and each rate limit's % with the time until it renews. **Review** runs `/wdev:review` on the conversation's current target, **Tasks n/m %** (once the main session has tasks) expands the task list (in sessions without Claude Code's task tools the model sets it through a `tasks` tool, and it opens by itself the first time), **Agents n/m %** (once a subagent spawns) expands the subagents, each line with its status and %, **Details** expands tokens/window, limit reset times and session cost.
 - **Progress**: measured, not guessed. The model counts the units of a task (files, tests, steps) up front and reports `done` of `total` through a `progress` tool; the bar does the division. Nothing unfinished shows 100%, running work without a report shows no figure, and the bar's totals average their items. A subagent that goes 8 tool calls without reporting gets a reminder.
 - **Canary**: every response starts with your name. A missing name means the rules fell out of context.
-- **`/wdev:handoff [focus]`**: writes `.wdev/handoff.md` with only what the next session needs. Run `/clear` after; the new session loads it once and keeps it as `.wdev/handoff.last.md`.
+- **`/wdev:handoff [focus]`**: writes `.wdev/handoff.md` with only what the next session needs. Run `/clear` after; the new session loads it once (or is told to read it, when it's too long to inject) and keeps it as `.wdev/handoff.last.md`.
 - **`/wdev:delegate`, `/wdev:delegate-seq`, `/wdev:delegate-par`**: hand prompts to clean-context subagents, each briefed with only what it needs. Chain them in one message:
 
   ```

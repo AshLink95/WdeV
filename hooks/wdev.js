@@ -21,6 +21,9 @@ const RULES_PATH = path.join(__dirname, '..', 'AGENTS.md');
 /** AGENTS.md sections a subagent can't follow: it has no user to talk to and must not fan out. */
 const MAIN_ONLY = /^## (Response|Plan first|Subagents)\r?\n[\s\S]*?(?=^## |(?![\s\S]))/gm;
 
+/** Most characters of additionalContext Claude Code shows whole; past it, the model gets a preview. */
+const CONTEXT_MAX = 10_000;
+
 /** Claude Code hookEventName per CLI event. */
 const HOOK_EVENTS = { session: 'SessionStart', subagent: 'SubagentStart', plan: 'PostToolUse' };
 
@@ -29,11 +32,13 @@ const HOOK_EVENTS = { session: 'SessionStart', subagent: 'SubagentStart', plan: 
  * @returns {string | null} null if none is set
  */
 function resolveName() {
-  if (process.env.WDEV_NAME) return process.env.WDEV_NAME.trim();
+  const fromEnv = process.env.WDEV_NAME?.trim();
+  if (fromEnv) return fromEnv;
   const configDir = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
   try {
-    const { name } = JSON.parse(fs.readFileSync(path.join(configDir, 'wdev', 'config.json'), 'utf8'));
-    if (name) return String(name).trim();
+    const { name } = JSON.parse(fs.readFileSync(path.join(configDir, 'wdev', 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
+    const fromConfig = String(name ?? '').trim();
+    if (fromConfig) return fromConfig;
   } catch (e) {}
   try {
     return execFileSync('git', ['config', 'user.name'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null;
@@ -43,20 +48,27 @@ function resolveName() {
 }
 
 /**
- * Returns the pending handoff text and renames it to handoff.last.md.
- * Only a regular file counts: a cloned repo could ship a symlink to a secret.
+ * Returns the pending handoff and renames it to handoff.last.md; where that fails it stays pending.
+ * Only a regular file in a real directory counts: a cloned repo could ship a symlink to a secret.
  * @param {string} cwd project root
- * @returns {string | null} null if no handoff is pending
+ * @returns {{text: string, file: string} | null} the text and where it now is; null if none is pending
  */
 function takeHandoff(cwd) {
-  const file = path.join(cwd, '.wdev', 'handoff.md');
+  const dir = path.join(cwd, '.wdev');
+  const file = path.join(dir, 'handoff.md');
+  const last = path.join(dir, 'handoff.last.md');
+  let text;
   try {
-    if (!fs.lstatSync(file).isFile()) return null;
-    const text = fs.readFileSync(file, 'utf8');
-    fs.renameSync(file, path.join(cwd, '.wdev', 'handoff.last.md'));
-    return text;
+    if (!fs.lstatSync(dir).isDirectory() || !fs.lstatSync(file).isFile()) return null;
+    text = fs.readFileSync(file, 'utf8');
   } catch (e) {
     return null;
+  }
+  try {
+    fs.renameSync(file, last);
+    return { text, file: last };
+  } catch (e) {
+    return { text, file };
   }
 }
 
@@ -77,7 +89,11 @@ function buildContext(event, input) {
     : 'User name: unknown. Ask for it once, then suggest setting WDEV_NAME.') + '\n\n' + rules;
   if (input.source === 'startup' || input.source === 'clear') {
     const handoff = takeHandoff(input.cwd || process.cwd());
-    if (handoff) out += '\n\n# HANDOFF FROM PREVIOUS SESSION\n\nContinue from here.\n\n' + handoff;
+    if (handoff) {
+      const title = '\n\n# HANDOFF FROM PREVIOUS SESSION\n\n';
+      const whole = out + title + 'Continue from here.\n\n' + handoff.text;
+      out = whole.length <= CONTEXT_MAX ? whole : out + title + `Too long to show here. Read all of \`${handoff.file}\` before anything else, then continue from there.`;
+    }
   }
   return out;
 }
