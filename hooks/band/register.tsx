@@ -30,6 +30,9 @@ const until = (resetsAt: string, time: number) => {
 /** The status an agent's ended turn leaves it in, by the turn's reason; any other reason is `failed`. */
 const ENDED: Record<string, string> = { answer: 'completed', aborted: 'killed' }
 
+/** Whether an agent in this status is done until a message resumes it; a `waiting` or `idle` one is not. */
+const isEnded = (status: string) => ['completed', 'failed', 'killed'].includes(status)
+
 /** `done` of `total` as a whole percentage. */
 const percent = (done: number, total: number) => Math.round((done / total) * 100)
 
@@ -50,13 +53,12 @@ const taskPercent = ({ status, percent: reported }: Task) => {
   return status === 'pending' ? 0 : undefined
 }
 
-/** An agent's completion: 100% once completed, else what it reported, else its own tasks' average; undefined when running without either. */
-const agentPercent = ({ status, tasks, percent: reported }: Agent) => {
-  const own = Object.values(tasks)
+/** An agent's completion: 100% once completed, else what it reported, else the average of the tasks it made; undefined when unfinished without either. */
+const agentPercent = ({ status, percent: reported }: Agent, own: Task[]) => {
   if (status === 'completed') return 100
   if (reported !== undefined) return Math.min(reported, UNFINISHED_MAX)
   if (own.length > 0) return Math.min(average(own.map(taskPercent)), UNFINISHED_MAX)
-  return status === 'running' ? undefined : 0
+  return isEnded(status) ? 0 : undefined
 }
 
 /** An item's line, without a figure when its percent is undefined: `#1 40% in_progress write tests`. */
@@ -104,6 +106,12 @@ const updated = (list: TaskList, id: string, change: { subject?: string; status?
 /** Tokens in thousands: `84k`. */
 const k = (tokens: number) => `${Math.round(tokens / 1000)}k`
 
+/** A usage reading without the limits that have reset since: their figures are of the window before. */
+const current = (now: SessionUsage, time: number): SessionUsage => ({
+  ...now,
+  rateLimits: now.rateLimits.filter(({ resetsAt }) => !resetsAt || Date.parse(resetsAt) > time),
+})
+
 /** The compact row's figures, each left out when the engine has none; a limit goes by its time to reset, else its name. */
 const summary = ({ context, rateLimits }: SessionUsage, time: number) =>
   [
@@ -133,20 +141,25 @@ const updateAgent = ($: EngineInterface, id: string, change: (agent: Agent) => A
     return agent === undefined ? list : { ...list, [id]: change(agent) }
   })
 
-/** Changes the main session's task list, or, from inside a subagent (`agentId`), that agent's own. */
-const updateTasks = ($: EngineInterface, agentId: string | undefined, change: (list: TaskList) => TaskList) =>
-  agentId === undefined ? update($, tasks, change) : updateAgent($, agentId, agent => ({ ...agent, tasks: change(agent.tasks) }))
+/** Changes the session's one task list, which a resumed conversation brings back. */
+const updateTasks = ($: EngineInterface, change: (list: TaskList) => TaskList) => update($, tasks, change, { lasts: 'transcript' })
 
-/** The agent whose own list holds the task, else undefined for the main session's. */
-const taskOwner = async ($: EngineInterface, agentId: string | undefined, taskId: string) =>
-  agentId !== undefined && (await read($, agents))[agentId]?.tasks[taskId] !== undefined ? agentId : undefined
+/** Where the engine has an agent now; undefined when it can't say. */
+const engineStatus = async ($: EngineInterface, id: string) => {
+  try {
+    return (await $.agent.list()).find(agent => agent.id === id)?.status
+  } catch {
+    return undefined
+  }
+}
 
 /** The band above the prompt: session usage, task and agent counters, and Review/Tasks/Agents/Details. */
 export const register: Register = (on, options) => {
   registerSwarm(on, options)
 
   on('session.start', async ($, e, next) => {
-    await readUsage($)
+    // Without usage the band waits for the next reading; the tools below must still register.
+    await readUsage($).catch(() => {})
     const started = await next(e)
     await $.tool.register({
       name: 'progress',
@@ -201,14 +214,14 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // A subagent's TaskCreate (agentId set) goes to its own list; a TaskUpdate goes to whichever list holds the task.
-  // Both only observe, so their .catch hands back the tool's own result instead of refusing it.
+  // Subagents write the session's task list too; a task one makes (agentId set) carries its id.
+  // Both hooks only observe, so their .catch hands back the tool's own result instead of refusing it.
   on('tool.call', { tool: 'TaskCreate' }, async ($, e, next) => {
     const ran = await next(e)
     const { task } = (ran.result ?? {}) as { task?: { id: string } }
     const id = task?.id
     if (id !== undefined && !ran.isError) {
-      await updateTasks($, e.agentId, list => ({ ...list, [id]: { subject: e.subject, status: 'pending' } }))
+      await updateTasks($, list => ({ ...list, [id]: { subject: e.subject, status: 'pending', ...(e.agentId !== undefined && { by: e.agentId }) } }))
     }
 
     return ran
@@ -216,8 +229,8 @@ export const register: Register = (on, options) => {
 
   on('tool.call', { tool: 'TaskUpdate' }, async ($, e, next) => {
     const ran = await next(e)
-    if (ran.result !== undefined && !ran.isError) {
-      await updateTasks($, await taskOwner($, e.agentId, e.taskId), list => updated(list, e.taskId, e))
+    if (ran.result !== undefined && !ran.isError && (ran.result as { success?: boolean }).success !== false) {
+      await updateTasks($, list => updated(list, e.taskId, e))
     }
 
     return ran
@@ -228,16 +241,16 @@ export const register: Register = (on, options) => {
     const error = reportError(done, total)
     if (error !== undefined) return { result: error }
     const reported = percent(done, total)
-    const owner = taskId === undefined ? undefined : await taskOwner($, e.agentId, taskId)
     if (taskId !== undefined) {
-      await updateTasks($, owner, list => {
+      await updateTasks($, list => {
         const task = list[taskId]
         return task === undefined ? list : { ...list, [taskId]: { ...task, percent: reported } }
       })
     }
-    // A report on one of the agent's own tasks measures that task, not the agent.
     if (e.agentId !== undefined) {
-      await updateAgent($, e.agentId, agent => ({ ...agent, callsSinceReport: 0, ...(owner === undefined && { percent: reported }) }))
+      // A report on a task the agent made itself measures that task, not the agent.
+      const isOwn = taskId !== undefined && (await read($, tasks))[taskId]?.by === e.agentId
+      await updateAgent($, e.agentId, agent => ({ ...agent, callsSinceReport: 0, ...(!isOwn && { percent: reported }) }))
     }
 
     return { result: 'ok' }
@@ -249,7 +262,7 @@ export const register: Register = (on, options) => {
     if (!Array.isArray(items) || !items.every(isItem)) return { result: `tasks must be a list of { id, subject, status }, status one of ${STATUSES.join(', ')}` }
     if (new Set(items.map(({ id }) => id)).size < items.length) return { result: 'each id must be unique' }
     const isFirst = Object.keys(await read($, tasks)).length === 0
-    await update($, tasks, list => Object.fromEntries(items.map(({ id, subject, status }) => [id, { ...list[id], subject, status }])))
+    await updateTasks($, list => Object.fromEntries(items.map(({ id, subject, status }) => [id, { ...list[id], subject, status }])))
     if (isFirst && items.length > 0) await update($, view, () => 'tasks' as const)
 
     return { result: 'ok' }
@@ -269,36 +282,51 @@ export const register: Register = (on, options) => {
     const ran = await next(e)
     const id = ran.agentId
     if (id !== undefined) {
-      await update($, agents, list => ({ ...list, [id]: { description: e.description, type: e.subagentType, status: 'running', tasks: {} } }))
+      // Its turn may have ended before the spawn settled, unseen by turn.complete.
+      const now = await engineStatus($, id)
+      const status = now !== undefined && isEnded(now) ? now : 'running'
+      await update($, agents, list => ({ ...list, [id]: { description: e.description, type: e.subagentType, status } }))
     }
 
     return ran
   }).catch(($, e, next) => next(e))
 
-  // A message can resume an ended agent under the same id.
+  // A message can resume an ended or idle agent under the same id: new work, so its old figures go.
   on('turn.start', async ($, e, next) => {
-    if (e.agentId !== undefined) await updateAgent($, e.agentId, agent => ({ ...agent, status: 'running' }))
+    if (e.agentId !== undefined) {
+      await updateAgent($, e.agentId, agent => {
+        const { percent: _, callsSinceReport: __, ...fresh } = agent
+        return { ...(isEnded(agent.status) || agent.status === 'idle' ? fresh : agent), status: 'running' }
+      })
+    }
 
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
     const ran = await next(e)
-    if (e.agentId !== undefined) await updateAgent($, e.agentId, agent => ({ ...agent, status: ENDED[e.reason] ?? 'failed' }))
+    if (e.agentId !== undefined) {
+      // An answered turn is not the end of an agent held by its background work, or of a teammate.
+      const now = e.reason === 'answer' ? await engineStatus($, e.agentId) : undefined
+      const status = now === 'waiting' || now === 'idle' ? now : (ENDED[e.reason] ?? 'failed')
+      await updateAgent($, e.agentId, agent => ({ ...agent, status }))
+    }
 
     return ran
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const now = await read($, usage)
-    if (now === null || e.props.hasSurvey) return next(e)
+    const reading = await read($, usage)
+    if (reading === null || e.props.hasSurvey) return next(e)
 
     const list = Object.entries(await read($, tasks))
     const spawned = Object.entries(await read($, agents))
     const open = await read($, view)
     const time = await $.clock.now()
+    const now = current(reading, time)
+    const madeBy = (id: string) => list.map(([, task]) => task).filter(({ by }) => by === id)
     const done = list.filter(([, task]) => task.status === 'completed').length
-    const ended = spawned.filter(([, agent]) => agent.status !== 'running').length
+    const ended = spawned.filter(([, agent]) => isEnded(agent.status)).length
     const toggle = (to: View) => () => update($, view, v => (v === to ? 'none' : to))
     const lines =
       open === 'details'
@@ -306,7 +334,7 @@ export const register: Register = (on, options) => {
         : open === 'tasks'
           ? list.map(([id, task]) => [id, itemLine(`#${id}`, taskPercent(task), task.status, task.subject)])
           : open === 'agents'
-            ? spawned.map(([id, agent]) => [id, itemLine(agent.type, agentPercent(agent), agent.status, agent.description)])
+            ? spawned.map(([id, agent]) => [id, itemLine(agent.type, agentPercent(agent, madeBy(id)), agent.status, agent.description)])
             : []
 
     const { Box, Button, Text } = $.ui.resolve(e)
@@ -323,7 +351,7 @@ export const register: Register = (on, options) => {
           <Box flexGrow={1} />
           <Button key="review" plain label="Review" onPress={() => $.command.run({ command: 'wdev:review', args: '' })} />
           {list.length > 0 && <Button key="tasks" plain label={progress('Tasks', done, list.map(([, task]) => taskPercent(task)))} onPress={toggle('tasks')} />}
-          {spawned.length > 0 && <Button key="agents" plain label={progress('Agents', ended, spawned.map(([, agent]) => agentPercent(agent)))} onPress={toggle('agents')} />}
+          {spawned.length > 0 && <Button key="agents" plain label={progress('Agents', ended, spawned.map(([id, agent]) => agentPercent(agent, madeBy(id))))} onPress={toggle('agents')} />}
           <Button key="details" plain label="Details" onPress={toggle('details')} />
         </Box>
         {lines.map(([key, line]) => (

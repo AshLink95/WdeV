@@ -1,8 +1,8 @@
-/** One task made with TaskCreate or the `tasks` tool, as last updated; `percent` as the model last reported it. */
-export type Task = { subject: string; status: string; percent?: number }
+/** One task made with TaskCreate or the `tasks` tool, as last updated; `percent` as the model last reported it, `by` the subagent that made it. */
+export type Task = { subject: string; status: string; percent?: number; by?: string }
 
-/** One subagent spawned this session, as its last turn left it, with the tasks it made itself, the `percent` it last reported, and its tool calls since then. */
-export type Agent = { description: string; type: string; status: string; tasks: Record<string, Task>; percent?: number; callsSinceReport?: number }
+/** One subagent spawned this session, as its last turn left it, with the `percent` it last reported, and its tool calls since then. */
+export type Agent = { description: string; type: string; status: string; percent?: number; callsSinceReport?: number }
 
 /** One swarm: who joined, what they said, and who holds each claimed unit or file. Agents go by id. */
 export type Swarm = {
@@ -22,7 +22,7 @@ declare module 'claude-code' {
     wdev: {
       /** `$.session.usage()` as last read; null before the first read. */
       usage: SessionUsage | null
-      /** Tasks by id. */
+      /** The session's tasks by id, its subagents' included; kept with the conversation. */
       tasks: Record<string, Task>
       /** Subagents by id. */
       agents: Record<string, Agent>

@@ -44,7 +44,7 @@ test('the row shows usage once read, and the engine draws until then', async ($,
   }
 })
 
-test('the row counts down to each reset while idle', async ($, on) => {
+test('the row counts down to each reset while idle, then drops the limit that reset', async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse('2026-11-16T15:46:00Z') })
   const rateLimits = [
     { kind: 'five_hour', percentUsed: 31, resetsAt: '2026-11-16T18:00:00Z' },
@@ -60,8 +60,10 @@ test('the row counts down to each reset while idle', async ($, on) => {
   expect(await row()).toBe('ctx 42% · 84k tok · 2h14m 31% · 3d8h 12%')
   await clock.advance(2 * 60 * 60_000)
   expect(await row()).toBe('ctx 42% · 84k tok · 14m 31% · 3d6h 12%')
-  await clock.advance(14 * 60_000)
-  expect(await row()).toBe('ctx 42% · 84k tok · <1m 31% · 3d6h 12%')
+  await clock.advance(13.5 * 60_000)
+  // The band draws again on its next tick, a whole minute later at most.
+  await clock.advance(60_000)
+  expect(await row()).toBe('ctx 42% · 84k tok · 3d6h 12%')
   await ui.unmount()
 })
 
@@ -189,18 +191,16 @@ test('a cleared conversation takes its tasks and agents with it', async ($, on) 
 
 const SPAWN = { prompt: 'p', tool_use_id: 'u', provider: { plugin: 'engine', tier: 'builtin' }, parentModel: 'opus', background: true, fork: false } as const
 
-/** An engine that numbers each list's tasks from 1, names an agent by its description, and answers any other tool with context of its own. */
+/** An engine that numbers the session's tasks from 1, whoever makes them, names an agent by its description, and answers any other tool with context of its own. */
 const engine = async ($: Engine, on: On) => {
   mock.clock(on)
-  const made: Record<string, number> = {}
+  let made = 0
   on('session.usage', () => ({ value: USAGE }))
   on('session.measure', (_, e) => ({ changed: e.changed }))
   on('agent.spawn', (_, e) => ({ model: 'opus', agentId: e.description }))
   on('tool.call', (_, e) => {
     if (e.tool !== 'TaskCreate') return { result: { success: true, taskId: '', updatedFields: [] }, context: ['engine'] }
-    const list = e.agentId ?? 'main'
-    made[list] = (made[list] ?? 0) + 1
-    return { result: { task: { id: String(made[list]), subject: e.subject } } }
+    return { result: { task: { id: String(++made), subject: e.subject } } }
   })
   await $.session.measure({ ...USAGE, changed: ['context'] })
   const call = (tool: string, input: object, agentId?: string) => $.tool.call({ tool, ...input, ...(agentId && { agentId }) } as never)
@@ -264,7 +264,7 @@ test('a bad report says what is wrong and changes nothing', async ($, on) => {
   expect(await shown($)).toEqual(['Agents 0/1 50%', 'Explore 50% running a'])
 })
 
-test("a subagent's report and TaskUpdate reach a main task, unless the id is in its own list", async ($, on) => {
+test("subagents share the session's task list, and a report on a task one made measures only that task", async ($, on) => {
   const { spawn, create, setStatus, report } = await engine($, on)
   await create('main')
   await create('main too')
@@ -273,15 +273,17 @@ test("a subagent's report and TaskUpdate reach a main task, unless the id is in 
   await create('own', 'lister')
   await setStatus('1', 'in_progress', 'worker')
   await report(1, 4, 'worker', '1')
-  await report(1, 2, 'lister', '1')
+  await report(1, 2, 'lister', '3')
   await setStatus('2', 'completed', 'lister')
 
   expect(await shown($)).toEqual([
-    'Tasks 1/2 63%', '#1 25% in_progress main', '#2 100% completed main too',
+    'Tasks 1/3 58%', '#1 25% in_progress main', '#2 100% completed main too', '#3 50% pending own',
     'Agents 0/2 38%', 'Explore 25% running worker', 'Explore 50% running lister',
   ])
   await report(1, 5, 'lister')
   expect((await shown($)).at(-1)).toBe('Explore 20% running lister')
+  await setStatus('3', 'completed')
+  expect((await shown($))[0]).toBe('Tasks 2/3 75%')
 })
 
 test('an agent without reports averages its own tasks', async ($, on) => {
@@ -293,7 +295,86 @@ test('an agent without reports averages its own tasks', async ($, on) => {
   await setStatus('1', 'completed', 'a')
   await report(1, 2, 'a', '2')
 
-  expect(await shown($)).toEqual(['Agents 0/1 50%', 'Explore 50% running a'])
+  expect((await shown($)).slice(-2)).toEqual(['Agents 0/1 50%', 'Explore 50% running a'])
+})
+
+test('a TaskUpdate that did not succeed changes nothing', async ($, on) => {
+  mock.clock(on)
+  on('session.usage', () => ({ value: USAGE }))
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  on('tool.call', (_, e) =>
+    e.tool === 'TaskCreate' ? { result: { task: { id: '1', subject: e.subject } } } : { result: { success: false, taskId: '1', updatedFields: [] } },
+  )
+  await $.session.measure({ ...USAGE, changed: ['context'] })
+  await $.tool.call({ tool: 'TaskCreate', subject: 'a', description: '' })
+  await $.tool.call({ tool: 'TaskUpdate', taskId: '1', status: 'completed' })
+
+  expect(await shown($)).toEqual(['Tasks 0/1 0%', '#1 0% pending a'])
+})
+
+test('an answered turn ends an agent only when the engine does not hold it, and new work starts unmeasured', async ($, on) => {
+  let status = 'waiting'
+  on('agent.list', () => ({ value: [{ id: 'a', status }] }) as never)
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const { spawn, report } = await engine($, on)
+  const start = () => $.turn.start({ text: 'more', turnId: 't', agentId: 'a' })
+  const answer = () => $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't', agentId: 'a', reason: 'answer' })
+  const line = async () => (await shown($)).at(-1)
+
+  await spawn('a')
+  await report(3, 4, 'a')
+  await answer()
+  expect(await shown($)).toEqual(['Agents 0/1 75%', 'Explore 75% waiting a'])
+  await start()
+  expect(await line()).toBe('Explore 75% running a')
+  status = 'idle'
+  await answer()
+  expect(await line()).toBe('Explore 75% idle a')
+  await start()
+  expect(await line()).toBe('Explore running a')
+  await report(3, 3, 'a')
+  status = 'completed'
+  await answer()
+  expect(await shown($)).toEqual(['Agents 1/1 100%', 'Explore 100% completed a'])
+  await start()
+  expect(await line()).toBe('Explore running a')
+})
+
+test('an agent that ended before its spawn settled shows as ended', async ($, on) => {
+  on('agent.list', () => ({ value: [{ id: 'a', status: 'failed' }] }) as never)
+  const { spawn } = await engine($, on)
+  await spawn('a')
+  expect(await shown($)).toEqual(['Agents 1/1 0%', 'Explore 0% failed a'])
+})
+
+test('the task list is kept with the conversation', async ($, on) => {
+  const kept: unknown[] = []
+  on('state.set', { plugin: 'wdev', key: 'tasks' }, (_, e, next) => {
+    kept.push(e.lasts)
+    return next(e)
+  })
+  const { call, create, setStatus, report } = await engine($, on)
+  await create('a')
+  await setStatus('1', 'in_progress')
+  await report(1, 2, undefined, '1')
+  await call('mcp__wdev__tasks', { tasks: [{ id: '1', subject: 'a', status: 'pending' }] })
+  expect(kept).toEqual(['transcript', 'transcript', 'transcript', 'transcript'])
+})
+
+test('the tools register when usage cannot be read', async ($, on) => {
+  const registered: string[] = []
+  mock.clock(on)
+  on('session.usage', () => {
+    throw new Error('no usage')
+  })
+  on('tool.register', (_, e) => {
+    registered.push(e.name)
+    return { value: { tool: e.name } }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(registered.sort()).toEqual(['progress', 'swarm', 'tasks'])
 })
 
 test('nothing unfinished shows 100%', async ($, on) => {

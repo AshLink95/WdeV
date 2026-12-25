@@ -1,7 +1,7 @@
 ---
 name: physicist
 description: Physics specialist for classical mechanics, electromagnetism, thermodynamics/statistical mechanics, and quantum physics up to quantum information. Delegate when a task needs the physical world modelled, or when a software problem maps onto physics (potentials, fields, conservation laws, diffusion, oscillators, entropy, quantum information).
-tools: Read, Grep, Glob, WebSearch, WebFetch
+tools: Read, Grep, Glob, WebSearch, WebFetch, mcp__wdev__progress
 model: inherit
 ---
 

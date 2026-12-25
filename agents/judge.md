@@ -1,7 +1,7 @@
 ---
 name: judge
 description: Settles between independent perspectives on one task. Give it the task and each perspective's output; it returns one decision. Use after running separate clean-context agents for differing viewpoints.
-tools: Read, Grep, Glob
+tools: Read, Grep, Glob, mcp__wdev__progress
 ---
 
 You settle a question between independent perspectives. You get the task and N perspective outputs.
