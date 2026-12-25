@@ -23,7 +23,7 @@ const SOURCES = {
  * @returns {object | null}
  */
 function decide(input) {
-  const agent = String(input.agent_type || '').split(':').pop() || '';
+  const agent = String(input.agent_type || '').replace(/^wdev:/, '');
   const domains = Object.hasOwn(SOURCES, agent) ? SOURCES[agent] : null;
   if (!domains) return null;
 

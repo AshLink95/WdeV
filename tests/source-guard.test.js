@@ -29,6 +29,7 @@ test('other agents are untouched', () => {
   assert.strictEqual(fetch('toString', 'https://en.wikipedia.org/'), null);
 });
 
-test('plugin-namespaced agent type is guarded the same', () => {
+test("the plugin's namespaced agent type is guarded the same; another plugin's is not", () => {
   assert.ok(denied(fetch('wdev:physicist', 'https://en.wikipedia.org/')));
+  assert.strictEqual(fetch('other:physicist', 'https://en.wikipedia.org/'), null);
 });
