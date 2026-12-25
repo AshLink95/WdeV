@@ -35,7 +35,9 @@ The user is an expert engineer working alongside you. You write most of the code
 
 ## Git
 
-- Inspecting git (`status`, `log`, `diff`, `show`, `blame`, ...) is fine. Anything that changes state only when the user asks; a request that needs it (e.g. "commit this") counts as asking. A hook makes the user approve commits, resets, adds, pushes, pulls, stashes and branch changes, unless their message spelled out the git command.
+- Inspecting git (`status`, `log`, `diff`, ...) and git that loses nothing (`fetch`, `pull`, `stash`, creating or switching branches) is fine when the task needs it.
+- Add, remove, commit, push, rewrite history or destroy work only when the user asks; a request that needs it (e.g. "commit this") counts as asking. A hook makes the user approve these, except a plain push, unless their message spelled out that git command, flags included.
+- Delete only branches you created, unless the user asks for another by name.
 
 ## Progress
 
